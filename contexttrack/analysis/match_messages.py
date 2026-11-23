@@ -395,7 +395,8 @@ def is_loopback(host: str) -> bool:
     return h == "localhost" or h == "::1" or h.startswith("127.")
 
 
-def match_requests(snd: Side, rcv: Side, loopback_within: bool = False) -> list[tuple]:
+def match_requests(snd: Side, rcv: Side, loopback_within: bool = False,
+                   shared_netns: tuple = ()) -> list[tuple]:
     """(status, sender type, receiver type) for every request type.
 
     loopback_within: a sender and a receiver type logged only by the same
@@ -407,9 +408,10 @@ def match_requests(snd: Side, rcv: Side, loopback_within: bool = False) -> list[
     component: loopback doesn't leave the sender's network namespace, so no
     other component received it. Except that components sharing a network
     namespace (host-network pods on the same node, e.g. kube-apiserver and
-    etcd on the control plane) do reach each other over loopback: so instead
-    of dropping such a pair, this raises (loopback_cross_component), until
-    that case is handled.
+    etcd on the control plane) do reach each other over loopback: shared_netns
+    lists such groups (sets of component names), whose loopback requests pair
+    with each other's; a loopback pair across components outside one group
+    raises (loopback_cross_component) rather than being dropped.
     Without it, a proxy's forwarded request pairs with the request it received
     (both carry the proxy's api_id and route). Off by default: a component
     named after a container can be several pods (component), which do send to
@@ -443,7 +445,8 @@ def match_requests(snd: Side, rcv: Side, loopback_within: bool = False) -> list[
             [r for r in exact if r in rcv.routed] +
             [r for r in cands if r[3] != s[3] and pattern_matches(r[3], s[3])], rcv)]
         if loopback_within and is_loopback(s[2]):
-            other = [r for _, r in hits if rcv.components[r] != snd.components[s]]
+            other = [r for _, r in hits if rcv.components[r] != snd.components[s]
+                     and not any(snd.components[s] | rcv.components[r] <= g for g in shared_netns)]
             if other:
                 loopback_cross_component(s, snd, other, rcv)
         for status, r in hits:
@@ -548,16 +551,16 @@ def fold_unrouted(sides: dict[str, Side]) -> None:
     rcv.folded.update(folded)
 
 
-def build_rows(sides: dict[str, Side], loopback_within: bool = False) -> list[dict]:
+def build_rows(sides: dict[str, Side], loopback_within: bool = False, shared_netns: tuple = ()) -> list[dict]:
     """Rows of every request and response type, paired (after fold_unrouted).
     A request pair whose receiver type was never routed (logged only under
     concrete paths, and not folded) has status matched-exact-unrouted, and so
     have its responses (match_requests flags the requests): such a type exists only because the receiver got that
     very path in this run, so the pair may not form with the receiver's
     events from another run, unless the path is a literal route (e.g.
-    /healthz). loopback_within: see match_requests"""
+    /healthz). loopback_within, shared_netns: see match_requests"""
     fold_unrouted(sides)
-    req_rows = match_requests(sides["snd_req"], sides["rcv_req"], loopback_within)
+    req_rows = match_requests(sides["snd_req"], sides["rcv_req"], loopback_within, shared_netns)
     unrouted = {r for r in sides["rcv_req"].n if r not in sides["rcv_req"].routed}
     req_pairs = {(s, r) for status, s, r in req_rows if status.startswith("matched")}
     resp_rows = match_responses(sides["snd_resp"], sides["rcv_resp"], req_pairs)
