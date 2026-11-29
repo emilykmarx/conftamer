@@ -1,0 +1,22 @@
+{
+  "_comment": "Generic message plumbing: packages that can't identify a message's API, so contexttrack skips their frames when it names a message's api_id. runtime: the net/http patch's own list (conftamerHTTPLayerPackages in go-inlibrary.patch, compiled into the runtime: keep the two the same), package => whether its subpackages count too. extra: plumbing the runtime doesn't skip, which match_messages.py skips using a Request sent event's call chain, api_id it gets => packages (and their subpackages). Read by match_messages.py (_is_plumbing) and by argmatch (-plumbing: functions not instrumented, types whose fields aren't walked).",
+  "runtime": {
+    "net/http": false,
+    "net/http/httputil": false,
+    "golang.org/x/net/http2": false,
+    "golang.org/x/oauth2": true,
+    "golang.org/x/net/context/ctxhttp": true,
+    "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp": true,
+    "github.com/prometheus/common/route": true,
+    "github.com/emicklei/go-restful": true,
+    "github.com/gorilla/mux": true,
+    "k8s.io/apiserver/pkg/server/mux": true,
+    "github.com/grafana/grafana/pkg/web": true,
+    "google.golang.org/grpc": true,
+    "github.com/prometheus/common/config": false
+  },
+  "extra": {
+    "github.com/grpc-ecosystem": ["github.com/grpc-ecosystem"],
+    "go.opentelemetry.io": ["go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"]
+  }
+}

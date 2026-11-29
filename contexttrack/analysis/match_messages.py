@@ -40,25 +40,11 @@ from event_io import dedup_responses, load_events
 from message_graph import _req_identity, _stamp_routes
 
 
-# The runtime's generic HTTP plumbing (conftamerHTTPLayerPackages in the patched
-# net/http's conftamer.go): package -> also its subpackages
-_RUNTIME_PLUMBING = {
-    "net/http": False, "net/http/httputil": False, "golang.org/x/net/http2": False,
-    "golang.org/x/oauth2": True, "golang.org/x/net/context/ctxhttp": True,
-    "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp": True,
-    "github.com/prometheus/common/route": True, "github.com/emicklei/go-restful": True,
-    "github.com/gorilla/mux": True, "k8s.io/apiserver/pkg/server/mux": True,
-    "github.com/grafana/grafana/pkg/web": True, "google.golang.org/grpc": True,
-    "github.com/prometheus/common/config": False,
-}
-# Plumbing the runtime doesn't skip, so its "Request sent" events name it as
-# their api_id: gRPC client interceptors (metrics, tracing). Skipped here using
-# the event's call_chain. api_id it gets -> packages (and their subpackages).
-_EXTRA_PLUMBING = {
-    "github.com/grpc-ecosystem": ["github.com/grpc-ecosystem"],
-    # otelhttp's gRPC twin; next out from grpc-ecosystem's interceptor in client-go/etcd's chain
-    "go.opentelemetry.io": ["go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"],
-}
+# Generic message plumbing (plumbing.json, next to this file, says what each list is): _RUNTIME_PLUMBING, package ->
+# also its subpackages; _EXTRA_PLUMBING, api_id it gets -> packages (and their subpackages)
+_PLUMBING = json.loads((Path(__file__).parent / "plumbing.json").read_text())
+_RUNTIME_PLUMBING = _PLUMBING["runtime"]
+_EXTRA_PLUMBING = _PLUMBING["extra"]
 _MULTI_TENANT_HOSTS = {"github.com", "gitlab.com", "bitbucket.org"}
 
 
