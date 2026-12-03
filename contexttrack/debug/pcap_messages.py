@@ -201,7 +201,9 @@ def classify_streams(cap: Capture) -> dict[int, Stream]:
     payloads = defaultdict(list)  # stream -> [(src, dst, first bytes)], one per direction
     for L in tshark_ek(["-r", str(cap.path),
                         "--disable-protocol", "http", "--disable-protocol", "http2", "--disable-protocol", "tls",
-                        "-Y", "tcp.flags.syn==1 || (tcp.len>0 && tcp.seq==1) || tcp.analysis.retransmission",
+                        # (not ICMP: an error quoting a TCP header, e.g. port unreachable for a SYN, dissects as
+                        # TCP, without the quoted segment's tcp.seq_raw)
+                        "-Y", "!icmp && (tcp.flags.syn==1 || (tcp.len>0 && tcp.seq==1) || tcp.analysis.retransmission)",
                         *fields("tcp.stream", *ADDR_FIELDS, "tcp.flags.syn", "tcp.flags.ack", "tcp.seq_raw",
                                 "tcp.payload", "tcp.analysis.retransmission")]):
         st = streams[int(first(L, "tcp.stream"))]
@@ -275,7 +277,7 @@ DECODE_FIELDS = ("frame.number", "frame.time_epoch", "sll.pkttype", "tcp.stream"
 
 
 def decode_messages(cap_id: str, cap: Capture, dargs: list[str], keylog: Path | None) -> list[Observation]:
-    args = ["-r", str(cap.path), *dargs, "-Y", "http.request || http.response || http2.type==1"]
+    args = ["-r", str(cap.path), *dargs, "-Y", "!icmp && (http.request || http.response || http2.type==1)"]
     if keylog:
         args += ["-o", f"tls.keylog_file:{keylog}"]
     obs = []
