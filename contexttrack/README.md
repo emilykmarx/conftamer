@@ -429,6 +429,24 @@ python3 contexttrack/analysis/message_graph.py "$EV" --format dot | dot -Tsvg > 
 
 See [`message_graph`](analysis/message_graph.py) for node/edge details.
 
+### Against packet captures
+
+For a run directory with captures (`<node>/pods/*.jsonl`, `<node>/pcap/`, `cluster/`, `**/*.keys`; see
+[`pcap_messages.py`](debug/pcap_messages.py)), in this order:
+
+```bash
+R=<run dir>; A=contexttrack/analysis; D=contexttrack/debug
+python3 $D/pcap_messages.py $R -o $R/truth.jsonl                        # the wire's messages
+python3 $D/pcap_message_types.py $R/truth.jsonl --logged $R -o $R/pcap-types.csv  # only what the events could log
+python3 $A/match_messages.py $R/*/pods -o $R/go-types.csv                # [--api-ids FILE]: made-up api_ids
+python3 $D/compare_message_types.py $R/go-types.csv $R/pcap-types.csv $R $R/compare.csv
+python3 $D/compare_summary.py $R $R/compare.csv                          # [--fixed ... --reasons ...]: summary.md
+python3 $A/grouping_eval.py $R/*/pods -o $R/grouping_paths.csv
+```
+
+`--api-ids` (match_messages) gives a message whose two ends are logged by different libraries one api_id, so it
+pairs; comparing that run too (`--fixed` for compare_summary) shows how many pairs only the api_id kept apart.
+
 ## Notes & gotchas
 
 - **Check `GOROOT`** — if the shell exports
