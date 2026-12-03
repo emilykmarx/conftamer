@@ -196,16 +196,25 @@ def message_note(row, message) -> str:
 go = list(csv.DictReader(open(go_csv)))
 wire = list(csv.DictReader(open(pcap_csv)))
 
+def components(r, side):
+    """The Go components of a wire row's side: one per instance, but an uninstrumented workload's several replicas
+    (e.g. two fake-webserver pods) are one, its workload (the row's component)"""
+    comps = {go_component(i) for i in split(r[f"{side}_components"])}
+    if len(comps) > 1 and all(c.startswith("(uninstrumented pod ") for c in comps):
+        comps = {f"(uninstrumented pod {r[f'{side}_component']})"}
+    return comps
+
+
 # Wire pairs at component level: (message, snd comp, rcv comp, method, path, code) -> n
 wpairs = Counter()
 for r in wire:
-    s = {go_component(i) for i in split(r["snd_components"])}
+    s = components(r, "snd")
     probe = (r["snd_path"] or r["rcv_path"]) in PROBE_PATHS
     if s == {"(unknown node process)"} and probe and r["message"] == "request":
         s = {PROBE_COMPONENT}  # inferred: an unidentified node process probing health
-    if r["message"] == "response" and probe and {go_component(i) for i in split(r["rcv_components"])} == {"(unknown node process)"}:
+    if r["message"] == "response" and probe and components(r, "rcv") == {"(unknown node process)"}:
         r = dict(r, rcv_components=PROBE_COMPONENT)
-    d = {go_component(i) for i in split(r["rcv_components"])}
+    d = components(r, "rcv")
     assert len(s) == 1 and len(d) == 1, r
     path = r["snd_path"]  # requests: sender's path; responses: the client's request path
     if r["message"] == "response":
