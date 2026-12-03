@@ -23,9 +23,12 @@ Response types pair when api_id and code are equal and the requests they
 answer were paired.
 Types with no match get a row with the other side blank.
 
-Run: python3 contexttrack/analysis/match_messages.py RUN_DIR -o types.csv
+Run: python3 contexttrack/analysis/match_messages.py RUN_DIR -o types.csv [--api-ids FILE]
 With -o, also writes types.messages.jsonl: each client-side type's messages
 (time, node, connection), for debug/compare_message_types.py.
+--api-ids gives the requests its lines match a made-up api_id on both sides
+(read_api_ids), so a message whose two ends are logged by different libraries
+(e.g. a client library and a server library) can pair.
 """
 
 import argparse
@@ -233,6 +236,75 @@ def component(path: Path) -> str:
     return path.stem
 
 
+def pod(path: Path) -> str | None:
+    """'pods/<ns>_<pod>_<container>_<hash>.jsonl' -> '<ns>/<pod>'; else None."""
+    parts = path.stem.split("_")
+    if path.parent.name == "pods" and len(parts) == 4:
+        return f"{parts[0]}/{parts[1]}"
+    return None
+
+
+def logged_window(run_dir) -> dict:
+    """When every instrumented component was logging, and which pods they
+    were: {"start", "end" (Unix seconds), "pods" (ns/name)}. start is the
+    latest first event of RUN_DIR's <node>/pods/*.jsonl files, end the earliest
+    last one; empty files are skipped."""
+    start, end, pods = 0.0, float("inf"), []
+    for f in sorted(Path(run_dir).glob("*/pods/*.jsonl")):
+        if not f.stat().st_size:
+            continue
+        ts = [ev["ts"] / 1e9 for ev in load_events(str(f)) if "ts" in ev]
+        if not ts:
+            continue
+        start, end = max(start, min(ts)), min(end, max(ts))
+        if pod(f):
+            pods.append(pod(f))
+    if not pods:
+        sys.exit(f"no events files in {run_dir}/*/pods/")
+    return {"start": start, "end": end, "pods": pods}
+
+
+def read_api_ids(path: str) -> list[tuple[str, str, str]]:
+    """--api-ids' lines, in order: (method or "*", path or route pattern,
+    made-up api_id), from lines `<METHOD or *> <path or pattern> => <api_id>`
+    (# starts a comment). The first line matching a request's method and path
+    (equal, or pattern_matches: first_match) gives it the made-up api_id.
+    debug/compare_summary.py's --reasons file has the same format."""
+    out = []
+    for n, line in enumerate(open(path), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        left, sep, made_up = line.partition("=>")
+        fields = left.split(None, 1)
+        if not sep or len(fields) != 2 or not made_up.strip():
+            sys.exit(f"{path}:{n}: expected `<METHOD> <path> => <api_id>`: {line}")
+        out.append((fields[0], fields[1].strip(), made_up.strip()))
+    return out
+
+
+def first_match(lines: list[tuple[str, str, str]], method: str, path: str) -> str | None:
+    """The value of the first of read_api_ids' lines matching method and path."""
+    for m, pattern, value in lines:
+        if m in ("*", method) and (pattern == path or pattern_matches(pattern, path)):
+            return value
+    return None
+
+
+def _replace_api_ids(events: list[dict], api_ids: list[tuple[str, str, str]]) -> None:
+    """Give each request event a matching --api-ids line's made-up api_id
+    (after _stamp_routes, which sets received requests' api_ids). Responses
+    take their request's type, so they follow."""
+    for ev in events:
+        if ev.get("kind") not in ("Request sent", "Request received"):
+            continue
+        msg, rid = ev.get("message") or {}, ev.get("request_id") or {}
+        made_up = first_match(api_ids, rid.get("method") or msg.get("req.Method", ""),
+                              rid.get("path") or msg.get("req.URL.Path", ""))
+        if made_up is not None:
+            ev["api_id"] = made_up
+
+
 class Side:
     """Types seen on one side (sent or received) of one message kind."""
 
@@ -313,15 +385,18 @@ def _ip(addr: str) -> str:
     return host.strip("[]")
 
 
-def collect(path: Path, sides: dict[str, Side], on_message=None) -> None:
+def collect(path: Path, sides: dict[str, Side], on_message=None, api_ids=None) -> None:
     """Add the types of every message in one events file to `sides`.
     on_message(side name, type, event), if given, is called for each message
-    event with the type it was added as."""
+    event with the type it was added as. api_ids: read_api_ids' lines, whose
+    made-up api_ids replace the matching requests' (_replace_api_ids)."""
     comp = component(path)
     # <node>/pods/<pod>.jsonl or <node>/<process>.jsonl, as deploy.sh collects them
     node = path.parent.parent.name if path.parent.name == "pods" else path.parent.name
     events = dedup_responses(list(load_events(str(path))))
     _stamp_routes(events)
+    if api_ids:
+        _replace_api_ids(events, api_ids)
 
     # (pid, context_id) -> request events, to link each response to its request
     sent: dict[tuple, list] = defaultdict(list)
@@ -569,7 +644,10 @@ def main() -> None:
     parser.add_argument("inputs", nargs="+", type=Path,
                         help="events .jsonl files, or directories searched recursively")
     parser.add_argument("-o", "--output", help="CSV output path (default: stdout)")
+    parser.add_argument("--api-ids", metavar="FILE",
+                        help="made-up api_ids for the requests its lines match (read_api_ids)")
     args = parser.parse_args()
+    api_ids = read_api_ids(args.api_ids) if args.api_ids else None
 
     files = []
     for inp in args.inputs:
@@ -583,7 +661,7 @@ def main() -> None:
     sides = {k: Side(k, keep_messages=k in ("snd_req", "rcv_resp"))
              for k in ("snd_req", "rcv_req", "snd_resp", "rcv_resp")}
     for f in files:
-        collect(f, sides)
+        collect(f, sides, api_ids=api_ids)
     rows = build_rows(sides)
 
     out = open(args.output, "w", newline="") if args.output else sys.stdout

@@ -35,7 +35,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
-from match_messages import pattern_matches as _pattern_matches
+from match_messages import component, pod, pattern_matches as _pattern_matches
 
 
 def pattern_matches(pattern: str, path: str) -> bool:
@@ -63,11 +63,7 @@ PROBE_PATHS = set(RULES.get("probe_paths", []))
 PROBE_COMPONENT = RULES.get("probe_component", "kubelet")
 
 # pod (ns/name) -> container name, from the events files' names
-pod_container = {}
-for f in Path(run).glob("*/pods/*.jsonl"):
-    parts = f.stem.split("_")
-    if len(parts) == 4:
-        pod_container[f"{parts[0]}/{parts[1]}"] = parts[2]
+pod_container = {pod(f): component(f) for f in Path(run).glob("*/pods/*.jsonl") if pod(f)}
 
 def go_component(instance: str) -> str:
     if "/" in instance:

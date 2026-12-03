@@ -1,11 +1,16 @@
-"""Tests for match_messages' request matching (match_requests).
+"""Tests for match_messages' request matching (match_requests), --api-ids, and its run-directory helpers (pod,
+logged_window).
 
 Run from this directory: python3 -m unittest test_match_messages
 """
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from match_messages import Side, build_rows, match_requests, pattern_matches
+from match_messages import (Side, build_rows, collect, logged_window, match_requests, pattern_matches, pod,
+                            read_api_ids)
 
 API_ID = "example.com/hello"
 
@@ -166,6 +171,60 @@ class NeverRouted(unittest.TestCase):
             rcv.routed.add(t)
         self.assertEqual([(st, r[3]) for st, _, r in match_requests(snd, rcv) if st.startswith("matched")],
                          [("matched-exact", "/api/v1/pods")])
+
+
+def write_events(path, events):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return path
+
+
+def request(kind, api_id, path, ts, host=""):
+    msg = {"req.Method": "GET", "req.URL.Path": path, **({"req.URL.Host": host} if host else {})}
+    return {"kind": kind, "pid": 1, "context": {"context_id": f"id:{ts}"}, "api_id": api_id, "message": msg, "ts": ts}
+
+
+class ApiIds(unittest.TestCase):
+    """A message whose two ends are logged by different libraries (Prometheus' client scraping kube-apiserver's
+    /metrics) has different api_ids on its two sides, so it pairs only once --api-ids gives both the same one"""
+
+    def statuses(self, api_ids):
+        with tempfile.TemporaryDirectory() as d:
+            client = write_events(Path(d) / "n1/pods/default_client-1_client_0.jsonl",
+                                  [request("Request sent", "github.com/prometheus", "/metrics", 1, "server:443")])
+            server = write_events(Path(d) / "n1/pods/kube-system_server-1_server_0.jsonl",
+                                  [request("Request received", "k8s.io", "/metrics", 2)])
+            lines = None
+            if api_ids:
+                Path(d, "api_ids.txt").write_text(api_ids)
+                lines = read_api_ids(Path(d, "api_ids.txt"))
+            sides = {k: Side(k) for k in ("snd_req", "rcv_req", "snd_resp", "rcv_resp")}
+            for f in (client, server):
+                collect(f, sides, api_ids=lines)
+        return sorted(r["status"] for r in build_rows(sides) if r["message"] == "request")
+
+    def test_unpaired_without(self):
+        self.assertFalse([s for s in self.statuses(None) if s.startswith("matched")])
+
+    # (the server never routed it: "-unrouted")
+    def test_paired_with(self):
+        self.assertEqual(self.statuses("# comment\nGET /metrics => <metrics>\n"), ["matched-exact-unrouted"])
+
+    def test_pattern_and_method(self):
+        self.assertEqual(self.statuses("POST /metrics => <no>\n* /{x} => <metrics>\n"), ["matched-exact-unrouted"])
+
+
+class RunDir(unittest.TestCase):
+    def test_pod(self):
+        self.assertEqual(pod(Path("n1/pods/kube-system_etcd-node_etcd_0.jsonl")), "kube-system/etcd-node")
+        self.assertIsNone(pod(Path("n1/kube-controller.jsonl")))
+
+    def test_logged_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_events(Path(d) / "n1/pods/default_a-1_a_0.jsonl", [{"ts": 1e9}, {"ts": 5e9}])
+            write_events(Path(d) / "n2/pods/default_b-1_b_0.jsonl", [{"ts": 2e9}, {"ts": 9e9}])
+            write_events(Path(d) / "n2/pods/default_c-1_c_0.jsonl", [])
+            self.assertEqual(logged_window(d), {"start": 2.0, "end": 5.0, "pods": ["default/a-1", "default/b-1"]})
 
 
 if __name__ == "__main__":
