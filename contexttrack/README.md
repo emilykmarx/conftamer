@@ -191,6 +191,17 @@ since the code differs slightly between versions, and different modules use diff
 
 Then `replace golang.org/x/net => /path/to/xnet-conftamer` (as Prometheus and Caddy do).
 
+#### `golang.org/x/net/http2` client
+
+[`x-net-http2-client.sh`](x-net-http2-client.sh) logs "Response received" in x/net's HTTP/2 client transport.
+Without it, an HTTP/2 response is logged only for a request sent through `http.Client`, not one sent by
+`Transport.RoundTrip` directly (e.g. kube-apiserver's `httputil.ReverseProxy` to the kubelet). Also a script, run
+on the same x/net copy:
+
+```bash
+~/conftamer/contexttrack/x-net-http2-client.sh ~/xnet-conftamer
+```
+
 **Don't forget to rebuild everything after patching.**
 
 ### Set Environment Variables

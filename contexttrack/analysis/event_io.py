@@ -36,13 +36,14 @@ def _response_site(ev: dict) -> str | None:
     no api_id) or "client" (Client.do, with api_id). None for anything else.
 
     The transport read loop logs via conftamerLogResponseWire, so its recorded
-    file is conftamer.go rather than transport.go.
+    file is conftamer.go rather than transport.go. golang.org/x/net/http2's
+    client transport (x-net-http2-client.sh) records its own transport.go.
     """
     if ev.get("kind") != "Response received":
         return None
     # Binaries built with -trimpath record "net/http/x.go" with no leading "/"
     file = "/" + ev.get("file", "")
-    if file.endswith(("/net/http/conftamer.go", "/net/http/transport.go")):
+    if file.endswith(("/net/http/conftamer.go", "/net/http/transport.go", "/http2/transport.go")):
         return "transport"
     if file.endswith("/net/http/client.go"):
         return "client"
