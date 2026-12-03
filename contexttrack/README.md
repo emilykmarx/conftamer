@@ -202,6 +202,16 @@ on the same x/net copy:
 ~/conftamer/contexttrack/x-net-http2-client.sh ~/xnet-conftamer
 ```
 
+#### Kubernetes' upgradeaware proxy
+
+[`k8s-upgradeaware-response.patch`](k8s-upgradeaware-response.patch) logs the backend's response in
+`k8s.io/apimachinery`'s `UpgradeAwareHandler` for upgrade requests (e.g. pods' `exec`), which it reads itself rather
+than through net/http's client. In place, in Kubernetes' staging copy:
+
+```bash
+cd ~/kubernetes/staging/src/k8s.io/apimachinery && patch -p1 < ~/conftamer/contexttrack/k8s-upgradeaware-response.patch
+```
+
 **Don't forget to rebuild everything after patching.**
 
 ### Set Environment Variables

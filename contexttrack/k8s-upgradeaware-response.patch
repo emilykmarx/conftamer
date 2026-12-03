@@ -1,0 +1,11 @@
+--- a/pkg/util/proxy/upgradeaware.go
++++ b/pkg/util/proxy/upgradeaware.go
+@@ -353,6 +353,8 @@
+ 		h.Responder.Error(w, req, err)
+ 		return true
+ 	}
++	// conftamer: the backend's response, which getResponse reads itself (not net/http's client)
++	http.ConftamerLogClientResponse(clone.Context(), clone.Method, clone.URL.Path, backendHTTPResponse.StatusCode)
+ 	if len(headerBytes) > len(rawResponse) {
+ 		// we read beyond the bytes stored in rawResponse, update rawResponse to the full set of bytes read from the backend
+ 		rawResponse = headerBytes
