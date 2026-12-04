@@ -14,6 +14,8 @@ where we're assigning context IDs, and where we're logging).
 
 **TODO**: Different approach to context ID that could allow us to correlate across tests?
 
+For a one-screen overview of what's logged and where, see the toy program in [`toy/`](toy/README.md).
+
 ## How to Use
 
 ### Modify Go
