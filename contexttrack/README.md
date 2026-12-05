@@ -446,8 +446,59 @@ python3 $D/compare_summary.py $R $R/compare.csv                          # [--fi
 python3 $A/grouping_eval.py $R/*/pods -o $R/grouping_paths.csv
 ```
 
-`--api-ids` (match_messages) gives a message whose two ends are logged by different libraries one api_id, so it
-pairs; comparing that run too (`--fixed` for compare_summary) shows how many pairs only the api_id kept apart.
+match_messages pairs a sent and a received message only if their api_ids
+are equal. It's useful to know when messages should have been paired but weren't due to
+mismatched api_id. This is `both ends logged, not paired` + `api_id differs` in compare.csv.
+`--api-ids FILE` gives both ends of these messages a hard-coded API ID; this is a form of
+developer intervention for messages we know should match.
+Comparing that pairing with the wire may be helpful to see how many unpaired messages failed only because their ends' api_ids differed for reasons that were easily fixable with developer intervention:
+
+```bash
+python3 $A/match_messages.py $R/*/pods --api-ids FILE -o $R/go-types.fixed.csv
+python3 $D/compare_message_types.py $R/go-types.fixed.csv $R/pcap-types.csv $R $R/compare.fixed.csv
+python3 $D/compare_summary.py $R $R/compare.csv --fixed $R/compare.fixed.csv [--reasons FILE]
+```
+
+#### Reading the comparison
+
+`compare.csv` has a row (`source` = `wire`) for each wire type: (message, sender component, receiver component,
+method, path, code), with `n` its messages. Paths are concrete, since the wire has no route patterns. A logged type
+*covers* a wire type when its components and method match (and, for a response, its code), the client's path is
+the same, and the server's path or route pattern covers it (by the paths the server logged under the pattern, if
+it recorded them). Each wire row's `class`:
+
+| `class` | Meaning |
+|---|---|
+| `matched by match_messages` | a pair match_messages made covers both ends (`note`: its status) |
+| `both ends logged, not paired` | each end logged a covering type, but no pair has both (`note`: `api_id differs` or `same api_id`, with each end's api_ids) |
+| `receiver not logged` | only the sender logged a covering type |
+| `sender not logged` | only the receiver did |
+| `neither end logged` | neither did |
+
+The `source` = `go` rows run the other way: each pair match_messages made, and whether the wire saw the component
+pairs it implies (`all`, `some` or `no implied pair seen on the wire`). A pair the wire never saw is a sign of a
+false pairing or of a message outside the capture.
+
+compare_summary.py reads only the wire rows, and only those with an instrumented end (a component with a
+`<node>/pods/*.jsonl` events file). It answers two questions in `summary.md`:
+
+- **Coverage: did each instrumented component log what it sent and received?** A miss is a wire type whose
+  instrumented end logged no covering type: `sender not logged`, `receiver not logged` or `neither end logged`, for
+  an end that was instrumented (an uninstrumented end isn't expected to log). `summary.md`'s **Coverage** line
+  counts the misses, by type and by message; `coverage_misses.csv` lists them, largest first, with `missing_end`. A
+  response whose status the capture didn't decode (no `code`) can't be covered by any logged type, so it's counted
+  apart.
+- **Matching: when both ends logged a message, did match_messages pair them?** The expected pairs are the wire
+  types with both ends instrumented; **matched** is the share that are `matched by match_messages`, by type and by
+  message. Of the others, those with an end that logged nothing are coverage misses; `unpaired.csv` lists the
+  `both ends logged, not paired` ones, with a `reason`: `api_id mismatch: <category>` (the two ends' libraries gave
+  different api_ids; the category from `--reasons`, else `unclassified`), or `same api_id, path not paired`. With
+  `--fixed`, the matched share with the made-up api_ids follows, `paired_with_api_ids` says whether they paired each
+  one, and **Reasons we fail to pair** gives how much of each reason they fix.
+
+pcap_message_types.py's `--logged` is what makes these fair: without it, wire messages from before every
+instrumented component was logging or after the first stopped, or to or from a pod that replaced an instrumented
+one, count as misses.
 
 ## Notes & gotchas
 
