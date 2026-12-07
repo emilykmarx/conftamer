@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from match_messages import (Side, build_rows, collect, logged_in_window, logged_window, match_requests, pattern_matches,
-                            pod, read_api_ids)
+from match_messages import (Side, build_rows, collect, logged_window, match_requests, pattern_matches, pod,
+                            read_api_ids)
 
 API_ID = "example.com/hello"
 
@@ -226,16 +226,6 @@ class RunDir(unittest.TestCase):
             write_events(Path(d) / "n2/pods/default_c-1_c_0.jsonl", [])
             self.assertEqual(logged_window(d), {"start": 2.0, "end": 5.0, "pods": ["default/a-1", "default/b-1"],
                                                 "start_pod": "default/b-1", "end_pod": "default/a-1"})
-
-    def test_logged_in_window(self):
-        win = {"start": 2.0, "end": 5.0}
-        times = {"start": [2e9], "end": [5e9], "no time": [None], "one inside": [1e9, 3e9], "outside": [1.9e9, 5.1e9]}
-        messages = {t: [[ts, "n", "a", "b"] for ts in tss] for t, tss in times.items()}
-        for t in times:
-            self.assertEqual(logged_in_window({"message": "request", "snd_type_id": t}, messages, win), t != "outside")
-        # A response's client is its receiver
-        self.assertFalse(logged_in_window({"message": "response", "snd_type_id": "start", "rcv_type_id": "outside"},
-                                          messages, win))
 
 
 if __name__ == "__main__":
