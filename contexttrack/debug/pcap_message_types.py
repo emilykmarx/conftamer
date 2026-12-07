@@ -33,7 +33,7 @@ from pathlib import Path
 from pcap_messages import endpoint_name, workload
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
-from match_messages import logged_window
+from match_messages import logged_window, window_text
 
 FIELDS = ["message", "status",
           "snd_component", "snd_method", "snd_host", "snd_path", "snd_code", "snd_n",
@@ -73,9 +73,8 @@ def logged(messages: list[dict], run_dir: str) -> tuple[list[dict], Counter]:
             why[f"{m['kind']} kept"] += 1
         elif m["kind"] == "response":
             why["response dropped with its request (or with none)"] += 1
-    print(f"logged window: {win['end'] - win['start']:.0f}s, from {win['start_pod']}'s first event to "
-          f"{win['end_pod']}'s last; "
-          + ", ".join(f"{k}: {n}" for k, n in sorted(why.items())), file=sys.stderr)
+    print(f"logged window: {window_text(win)}; " + ", ".join(f"{k}: {n}" for k, n in sorted(why.items())),
+          file=sys.stderr)
     return out, why
 
 

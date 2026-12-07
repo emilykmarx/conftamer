@@ -245,13 +245,11 @@ def pod(path: Path) -> str | None:
 
 
 def logged_window(run_dir) -> dict:
-    """The logged window: when every instrumented component was logging, as
-    {"start", "end" (Unix seconds), "pods" (ns/name), "start_pod", "end_pod"}.
-    start is the latest first event of RUN_DIR's <node>/pods/*.jsonl files
-    (start_pod's), end the earliest last one (end_pod's); empty files are
-    skipped. Comparisons with the wire count only messages sent inside it, on
-    both sides (in_window, logged_in_window). README.md's "The logged window"
-    says exactly what it does and doesn't mean."""
+    """The logged window (README.md's "The logged window"): when every
+    instrumented component was logging, as {"start", "end" (Unix seconds),
+    "pods" (ns/name), "start_pod", "end_pod"}. start is the latest first event
+    of RUN_DIR's <node>/pods/*.jsonl files (start_pod's), end the earliest last
+    one (end_pod's); empty files are skipped."""
     start, end, pods = 0.0, float("inf"), []
     start_pod = end_pod = None
     for f in sorted(Path(run_dir).glob("*/pods/*.jsonl")):
@@ -271,26 +269,27 @@ def logged_window(run_dir) -> dict:
     return {"start": start, "end": end, "pods": pods, "start_pod": start_pod, "end_pod": end_pod}
 
 
-def in_window(win: dict, ts_ns: int | None) -> bool:
-    """Whether a logged message's time (ns since the epoch) is in the logged
-    window. A message with no time counts as in it: nothing shows it isn't."""
-    return ts_ns is None or win["start"] <= ts_ns / 1e9 <= win["end"]
+def window_text(win: dict) -> str:
+    return f"{win['end'] - win['start']:.0f}s, from {win['start_pod']}'s first event to {win['end_pod']}'s last"
 
 
-def client_messages(go_csv: str) -> dict[str, list]:
+def client_messages(go_csv) -> dict[str, list]:
     """type_id -> its client-side messages [ts, node, local, remote], from the
-    messages file main() writes beside GO.csv (<GO>.messages.jsonl)."""
+    messages file main() writes beside GO.csv (<GO>.messages.jsonl); {} if
+    there's none."""
     path = Path(go_csv).with_suffix(".messages.jsonl")
     if not path.exists():
-        sys.exit(f"{path} not found: match_messages.py -o {go_csv} writes it")
+        return {}
     return {d["type_id"]: d["messages"] for d in map(json.loads, open(path))}
 
 
 def logged_in_window(row: dict, messages: dict[str, list], win: dict) -> bool:
     """Whether a GO.csv row has a client-side message (a request's sender's, a
-    response's receiver's) in the logged window."""
+    response's receiver's) in the logged window. A message with no time counts
+    as in it: nothing shows it isn't."""
     side = "snd" if row["message"] == "request" else "rcv"
-    return any(in_window(win, m[0]) for m in messages.get(row.get(f"{side}_type_id", ""), []))
+    return any(ts is None or win["start"] <= ts / 1e9 <= win["end"]
+               for ts, *_ in messages.get(row.get(f"{side}_type_id", ""), []))
 
 
 def read_api_ids(path: str) -> list[tuple[str, str, str]]:

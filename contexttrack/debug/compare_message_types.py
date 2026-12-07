@@ -24,12 +24,10 @@ RUN_DIR layout:
   truth.conns.jsonl                  pcap_messages.py's connections
 GO.csv's messages, from match_messages.py, are read from GO.messages.jsonl beside it.
 
-Both sides are compared over the logged window (match_messages.logged_window,
-from RUN_DIR's events files; README.md's "The logged window"): PCAP.csv should
-come from pcap_message_types.py --logged RUN_DIR, which keeps the wire's
-requests sent inside it, and a Go row counts only if one of its client-side
-messages (GO.messages.jsonl) was logged inside it; the others are class
-"outside the logged window", not compared.
+Both sides are compared over the logged window (README.md's "The logged
+window"): PCAP.csv should come from pcap_message_types.py --logged RUN_DIR, and
+a Go row with no client-side message logged inside it is class "outside the
+logged window", not compared.
 """
 import argparse
 import csv
@@ -42,7 +40,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
-from match_messages import component, logged_in_window, logged_window, pod, pattern_matches as _pattern_matches
+from match_messages import (client_messages, component, logged_in_window, logged_window, pod, window_text,
+                            pattern_matches as _pattern_matches)
 
 
 def pattern_matches(pattern: str, path: str) -> bool:
@@ -128,18 +127,9 @@ def wire_connections(run: str) -> dict[tuple, list[dict]]:
     return conns
 
 
-def go_messages(go_csv: str) -> dict[str, list]:
-    """type_id -> its client-side messages (ts, node, local, remote), from the
-    messages file match_messages.py writes beside its CSV."""
-    path = Path(go_csv).with_suffix(".messages.jsonl")
-    if not path.exists():
-        return {}
-    return {d["type_id"]: d["messages"] for d in map(json.loads, open(path))}
-
-
 WINDOWS = capture_windows(run)
 WIRE_CONNS = wire_connections(run)
-GO_MESSAGES = go_messages(go_csv)
+GO_MESSAGES = client_messages(go_csv)
 WINDOW = logged_window(run)
 if not GO_MESSAGES:
     print(f"warning: no {Path(go_csv).with_suffix('.messages.jsonl')}: Go rows aren't limited to the logged window",
@@ -292,16 +282,15 @@ for r in go:
     if not r["status"].startswith("matched"):
         continue
     message = r["message"]
+    code = r["snd_code"] if message == "response" else ""
+    client_path, server_path = (r["snd_path"], r["rcv_path"]) if message == "request" else (r["rcv_path"], r["snd_path"])
     if GO_MESSAGES and not logged_in_window(r, GO_MESSAGES, WINDOW):
         cls = "outside the logged window"
         go_rows[(message, cls)] += 1
         detail.append({"source": "go", "message": message, "class": cls, "n": int(r["snd_n"] or 0),
                        "snd_component": r["snd_components"], "rcv_component": r["rcv_components"],
-                       "method": r["snd_method"], "path": f"{r['snd_path']} -> {r['rcv_path']}",
-                       "code": r["snd_code"] if message == "response" else "", "note": ""})
+                       "method": r["snd_method"], "path": f"{client_path} -> {server_path}", "code": code, "note": ""})
         continue
-    code = r["snd_code"] if message == "response" else ""
-    client_path, server_path = (r["snd_path"], r["rcv_path"]) if message == "request" else (r["rcv_path"], r["snd_path"])
     implied = [(s, d) for s in split(r["snd_components"]) for d in split(r["rcv_components"])]
     seen = []
     for s, d in implied:
@@ -336,8 +325,7 @@ for message in ("request", "response"):
     for (m, cls), v in sorted(classes.items(), key=lambda kv: -kv[1]):
         if m == message:
             print(f"  {v:7d} ({100 * v / total:4.1f}%)  {cls}")
-print(f"logged window: {WINDOW['end'] - WINDOW['start']:.0f}s, from {WINDOW['start_pod']}'s first event to "
-      f"{WINDOW['end_pod']}'s last")
+print(f"logged window: {window_text(WINDOW)}")
 for message in ("request", "response"):
     print(f"go matched {message} rows:")
     for (m, cls), v in sorted(go_rows.items(), key=lambda kv: -kv[1]):

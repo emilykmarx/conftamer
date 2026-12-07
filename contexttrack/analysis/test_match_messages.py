@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from match_messages import (Side, build_rows, collect, in_window, logged_in_window, logged_window, match_requests,
-                            pattern_matches, pod, read_api_ids)
+from match_messages import (Side, build_rows, collect, logged_in_window, logged_window, match_requests, pattern_matches,
+                            pod, read_api_ids)
 
 API_ID = "example.com/hello"
 
@@ -229,15 +229,13 @@ class RunDir(unittest.TestCase):
 
     def test_logged_in_window(self):
         win = {"start": 2.0, "end": 5.0}
-        self.assertTrue(in_window(win, 2e9) and in_window(win, 5e9) and in_window(win, None))
-        self.assertFalse(in_window(win, 1.9e9) or in_window(win, 5.1e9))
-        messages = {"snd_req#0": [[1e9, "n", "a", "b"], [3e9, "n", "a", "b"]], "snd_req#1": [[1e9, "n", "a", "b"]],
-                    "rcv_resp#0": [[6e9, "n", "a", "b"]]}
-        self.assertTrue(logged_in_window({"message": "request", "snd_type_id": "snd_req#0"}, messages, win))
-        self.assertFalse(logged_in_window({"message": "request", "snd_type_id": "snd_req#1"}, messages, win))
+        times = {"start": [2e9], "end": [5e9], "no time": [None], "one inside": [1e9, 3e9], "outside": [1.9e9, 5.1e9]}
+        messages = {t: [[ts, "n", "a", "b"] for ts in tss] for t, tss in times.items()}
+        for t in times:
+            self.assertEqual(logged_in_window({"message": "request", "snd_type_id": t}, messages, win), t != "outside")
         # A response's client is its receiver
-        self.assertFalse(logged_in_window({"message": "response", "snd_type_id": "snd_req#0",
-                                           "rcv_type_id": "rcv_resp#0"}, messages, win))
+        self.assertFalse(logged_in_window({"message": "response", "snd_type_id": "start", "rcv_type_id": "outside"},
+                                          messages, win))
 
 
 if __name__ == "__main__":

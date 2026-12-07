@@ -13,12 +13,16 @@ events file, named by its container: match_messages.component):
                        "same api_id, path not paired") and, with --fixed, whether that comparison paired it
   coverage_misses.csv  each wire pair whose instrumented end logged no type covering it
 
+A component's messages to itself (sender and receiver the same instrumented component, e.g. kube-apiserver's
+own client over [::1]:6443, which the capture sees because it's hostNetwork) are left out of all of these; --self
+counts them, with the pairs between two components.
+
 --fixed: a second compare_message_types.py output, from match_messages.py --api-ids (made-up api_ids for messages
 whose ends are logged by different libraries). --reasons: lines `<METHOD or *> <path or pattern> => <category>`
 (match_messages.read_api_ids' format), matched against an api_id mismatch's method and concrete path; the first
 matching line wins.
 
-Usage: compare_summary.py RUN_DIR COMPARE.csv [--fixed COMPARE.fixed.csv] [--reasons FILE] [-o DIR]
+Usage: compare_summary.py RUN_DIR COMPARE.csv [--fixed COMPARE.fixed.csv] [--reasons FILE] [--self] [-o DIR]
 """
 import argparse
 import collections
@@ -48,6 +52,19 @@ def wire_rows(path):
     return [r for r in csv.DictReader(open(path)) if r["source"] == "wire"]
 
 
+def instrumented_components(run_dir) -> set:
+    """The components with a RUN_DIR/<node>/pods/*.jsonl events file"""
+    return {component(f) for f in Path(run_dir).glob("*/pods/*.jsonl")}
+
+
+def expected_pairs(compare_csv, instrumented, self=False) -> list[dict]:
+    """compare_csv's wire rows with both ends instrumented (n an int): between two different components, or with
+    self, a component's to itself too"""
+    return [dict(r, n=int(r["n"])) for r in wire_rows(compare_csv)
+            if r["snd_component"] in instrumented and r["rcv_component"] in instrumented
+            and (self or r["snd_component"] != r["rcv_component"])]
+
+
 def key(r):
     return r["message"], r["snd_component"], r["rcv_component"], r["method"], r["path"], r["code"]
 
@@ -58,11 +75,13 @@ def main():
     ap.add_argument("compare_csv")
     ap.add_argument("--fixed", help="compare_message_types.py's output for match_messages.py --api-ids")
     ap.add_argument("--reasons", help="categories for api_id mismatches (read_api_ids' format)")
+    ap.add_argument("--self", action="store_true",
+                    help="count a component's messages to itself too (default: left out)")
     ap.add_argument("-o", "--out", help="output directory (default: COMPARE.csv's)")
     a = ap.parse_args()
     out_dir = Path(a.out or Path(a.compare_csv).resolve().parent)
     out_dir.mkdir(parents=True, exist_ok=True)
-    instrumented = {component(f) for f in Path(a.run_dir).glob("*/pods/*.jsonl")}
+    instrumented = instrumented_components(a.run_dir)
     if not instrumented:
         sys.exit(f"no events files in {a.run_dir}/*/pods/")
     rules = read_api_ids(a.reasons) if a.reasons else []
@@ -72,6 +91,8 @@ def main():
         r["n"] = int(r["n"])
         snd, rcv = r["snd_component"] in instrumented, r["rcv_component"] in instrumented
         r["ends"] = ("both" if snd and rcv else "sender" if snd else "receiver" if rcv else "neither")
+        if r["ends"] == "both" and r["snd_component"] == r["rcv_component"] and not a.self:
+            r["ends"] = "self"  # left out
     # Each wire row is a type: (sender component, receiver component, method, path, code); n is its messages
     total, ntypes = collections.Counter(), collections.Counter()
     for r in wire:
@@ -91,7 +112,7 @@ def main():
         if r["rcv_component"] in instrumented and r["class"] in ("receiver not logged", "neither end logged"):
             ends.append("receiver")
         return ends
-    misses = [dict(r, missing_end=";".join(missing_ends(r))) for r in wire if missing_ends(r)]
+    misses = [dict(r, missing_end=";".join(missing_ends(r))) for r in wire if r["ends"] != "self" and missing_ends(r)]
     write_csv(out_dir / "coverage_misses.csv", sorted(misses, key=lambda r: -r["n"]),
               ["message", "n", "snd_component", "rcv_component", "method", "path", "code", "missing_end", "class"])
 
@@ -122,6 +143,12 @@ def main():
            f"responses); with an instrumented end: {count('request', ANY, types=True):,} request types "
            f"({count('request', ANY):,} requests), {count('response', ANY, types=True):,} response types "
            f"({count('response', ANY):,} responses)"]
+    selves = [r for r in wire if r["ends"] == "self"]
+    out += ["- A component's messages to itself are counted (--self)" if a.self else
+            f"- **Left out:** a component's messages to itself, {len(selves):,} types "
+            f"({count('request', ('self',), types=True):,} request, {count('response', ('self',), types=True):,} "
+            f"response; {sum(r['n'] for r in selves):,} messages): "
+            f"{', '.join(sorted({r['snd_component'] for r in selves})) or 'none'} (--self counts them)"]
     out += [f"- **Coverage:** wire types whose instrumented end logged no type covering them: "
             + "; ".join(f"{m} types {len(miss[m]):,} of {count(m, ANY, types=True):,} "
                         f"({sum(r['n'] for r in miss[m]):,} of {count(m, ANY):,} {m}s)"
@@ -135,13 +162,18 @@ def main():
             f"({pct(count('request', ('both',), MATCHED), count('request', ('both',)))} requests); response types "
             f"matched: {pct(count('response', ('both',), MATCHED, True), count('response', ('both',), types=True))} "
             f"({pct(count('response', ('both',), MATCHED), count('response', ('both',)))} responses)"]
+    expected = [r for r in wire if r["ends"] == "both"]
+    out += [f"- **Matched, request and response types:** "
+            f"{pct(sum(r['class'] == MATCHED for r in expected), len(expected))}"]
     if a.fixed:
-        both = [f for f in fixed.values() if f["snd_component"] in instrumented and f["rcv_component"] in instrumented]
+        both = expected_pairs(a.fixed, instrumented, a.self)
+        out += [f"- **Matched with --fixed's api_ids, request and response types:** "
+                f"{pct(sum(f['class'] == MATCHED for f in both), len(both))}"]
         for m in ("request", "response"):
             ms = [f for f in both if f["message"] == m]
             mt = [f for f in ms if f["class"] == MATCHED]
             out += [f"- **{m.capitalize()} types matched with --fixed's api_ids** ({a.fixed}): "
-                    f"{pct(len(mt), len(ms))} ({pct(sum(int(f['n']) for f in mt), sum(int(f['n']) for f in ms))} "
+                    f"{pct(len(mt), len(ms))} ({pct(sum(f['n'] for f in mt), sum(f['n'] for f in ms))} "
                     f"{m}s)"]
     out += ["", "## Reasons we fail to pair (requests between two instrumented components; responses follow their "
             "requests)", ""]

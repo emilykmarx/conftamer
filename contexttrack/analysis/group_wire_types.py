@@ -3,24 +3,22 @@
 Count the wire's message types between instrumented components before and after grouping by route pattern.
 
 Before grouping, a type is compare_message_types.py's wire type: (message, sender component, receiver component,
-method, concrete path[, code]), the wire having no route patterns. It's counted only if both ends are
-instrumented: they logged some message (they appear in GO.csv's components), as compare_summary.py's "expected
-pairs" are. After grouping, the concrete path is replaced by the route pattern its receiver (a response's sender)
-would route it to, and the client side is dropped: (message, server component, method, pattern[, code]). That's
-the grouping match_messages.py's received types have.
+method, concrete path[, code]), counted only if both ends are instrumented: they logged some message (they appear
+in GO.csv's components), as compare_summary.py's expected pairs. After grouping, the path is replaced by the route
+pattern its server (a request's receiver, a response's sender) would route it to, and the client is dropped:
+(message, server component, method, pattern[, code]), as match_messages.py's received types are grouped.
 
-The route: of the server component's received request types in GO.csv (match_messages.py's output, with or without
---api-ids: their patterns are the same) with the same method, those whose pattern equals the path or matches it
-(match_messages.pattern_matches), the ones a router would pick (as match_messages.most_specific: a subtree
-pattern only if nothing else matches, then the most specific). Equally specific patterns that tie are joined with
-" | " into one group. A path no logged pattern of its server matches (its server logged nothing covering it) stays
-a group of its own, flagged "unrouted".
+The route: of the server's received request types in GO.csv (with or without --api-ids: the patterns are the same)
+with the same method, those whose pattern equals or matches the path (match_messages.pattern_matches) that a router
+would pick (as match_messages.most_specific: a subtree pattern only if nothing else matches, then the most
+specific). Equally specific patterns that tie are joined with " | " into one group. A path no logged pattern of its
+server matches stays a group of its own, "unrouted".
 
-Counts are printed for all of these types and for those between two different components (without a
-component's requests to itself over the network, e.g. kube-apiserver to its own pod IP).
+Counts are printed for all of these types and for those between two different components (without a component's
+requests to itself over the network, e.g. kube-apiserver to its own pod IP).
 
 Run: python3 contexttrack/analysis/group_wire_types.py GO.csv COMPARE.csv [-o groups.csv]
--o writes each wire type with its group (pattern, and how it was found: exact, pattern, tie or unrouted).
+-o writes each wire type with its group (pattern, and routed_by: exact, pattern, tie or unrouted).
 """
 
 import argparse
@@ -58,6 +56,37 @@ def route(patterns: set, path: str) -> tuple[str, str]:
     return best[0], "exact" if best[0] == path else "pattern"
 
 
+def sides(message: str) -> tuple[str, str]:
+    """(client, server) column prefixes: a request's client is its sender, a response's its receiver"""
+    return ("snd", "rcv") if message == "request" else ("rcv", "snd")
+
+
+def wire_groups(go_csv, compare_csv) -> tuple[list[dict], set]:
+    """compare_csv's wire types with both ends instrumented, each with its server, client, pattern, routed_by and
+    its type before and after grouping; and the instrumented components"""
+    patterns, instrumented = receiver_patterns(go_csv)
+    rows = []
+    for r in csv.DictReader(open(compare_csv)):
+        if r["source"] != "wire" or r["snd_component"] not in instrumented \
+                or r["rcv_component"] not in instrumented:
+            continue
+        client, server = (r[f"{side}_component"] for side in sides(r["message"]))
+        pattern, how = route(patterns[(server, r["method"])], r["path"])
+        rows.append({**r, "server": server, "client": client, "pattern": pattern, "routed_by": how,
+                     "before": (r["message"], client, server, r["method"], r["path"], r["code"]),
+                     "after": (r["message"], server, r["method"], pattern, r["code"])})
+    return rows, instrumented
+
+
+def type_counts(rows: list[dict]) -> tuple[Counter, Counter]:
+    """message -> types, before and after grouping (rows' "before" and "after" types)"""
+    return tuple(Counter(t[0] for t in {r[k] for r in rows}) for k in ("before", "after"))
+
+
+def types(c: Counter) -> str:
+    return f"{sum(c.values()):,} types ({c['request']:,} request, {c['response']:,} response)"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("go_csv", help="match_messages.py's output")
@@ -65,30 +94,16 @@ def main() -> None:
     parser.add_argument("-o", "--output", help="CSV of each wire type and its group")
     args = parser.parse_args()
 
-    patterns, instrumented = receiver_patterns(args.go_csv)
+    rows, instrumented = wire_groups(args.go_csv, args.compare_csv)
     if not instrumented:
         sys.exit(f"no components in {args.go_csv}")
-    rows = []
-    for r in csv.DictReader(open(args.compare_csv)):
-        if r["source"] != "wire" or r["snd_component"] not in instrumented \
-                or r["rcv_component"] not in instrumented:
-            continue
-        # A request's server is its receiver; a response's, its sender
-        server, client = ((r["rcv_component"], r["snd_component"]) if r["message"] == "request"
-                          else (r["snd_component"], r["rcv_component"]))
-        pattern, how = route(patterns[(server, r["method"])], r["path"])
-        rows.append({**r, "server": server, "client": client, "pattern": pattern, "routed_by": how,
-                     "group": (r["message"], server, r["method"], pattern, r["code"])})
 
     out = [f"Wire types with both ends instrumented ({args.compare_csv}), grouped by their server's route patterns "
            f"({args.go_csv}). Instrumented: {', '.join(sorted(instrumented))}.", ""]
     for title, sel in (("All", rows), ("Between two different components", [r for r in rows
                                                                             if r["server"] != r["client"]])):
-        before = Counter(r["message"] for r in sel)
-        after = Counter(m for m, *_ in {r["group"] for r in sel})
-        out.append(f"- **{title}:** before grouping {sum(before.values()):,} types ({before['request']:,} request, "
-                   f"{before['response']:,} response); after grouping {sum(after.values()):,} "
-                   f"({after['request']:,} request, {after['response']:,} response)")
+        before, after = type_counts(sel)
+        out.append(f"- **{title}:** before grouping {types(before)}; after grouping {types(after)}")
     how = Counter(r["routed_by"] for r in rows)
     out.append(f"- Routed: {how['exact']:,} by an equal path, {how['pattern']:,} by a pattern"
                + (f"; {how['tie']:,} to tied patterns (one group each)" if how["tie"] else "")
