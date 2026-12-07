@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from match_messages import (Side, build_rows, collect, logged_window, match_requests, pattern_matches, pod,
-                            read_api_ids)
+from match_messages import (Side, build_rows, collect, in_window, logged_in_window, logged_window, match_requests,
+                            pattern_matches, pod, read_api_ids)
 
 API_ID = "example.com/hello"
 
@@ -224,7 +224,20 @@ class RunDir(unittest.TestCase):
             write_events(Path(d) / "n1/pods/default_a-1_a_0.jsonl", [{"ts": 1e9}, {"ts": 5e9}])
             write_events(Path(d) / "n2/pods/default_b-1_b_0.jsonl", [{"ts": 2e9}, {"ts": 9e9}])
             write_events(Path(d) / "n2/pods/default_c-1_c_0.jsonl", [])
-            self.assertEqual(logged_window(d), {"start": 2.0, "end": 5.0, "pods": ["default/a-1", "default/b-1"]})
+            self.assertEqual(logged_window(d), {"start": 2.0, "end": 5.0, "pods": ["default/a-1", "default/b-1"],
+                                                "start_pod": "default/b-1", "end_pod": "default/a-1"})
+
+    def test_logged_in_window(self):
+        win = {"start": 2.0, "end": 5.0}
+        self.assertTrue(in_window(win, 2e9) and in_window(win, 5e9) and in_window(win, None))
+        self.assertFalse(in_window(win, 1.9e9) or in_window(win, 5.1e9))
+        messages = {"snd_req#0": [[1e9, "n", "a", "b"], [3e9, "n", "a", "b"]], "snd_req#1": [[1e9, "n", "a", "b"]],
+                    "rcv_resp#0": [[6e9, "n", "a", "b"]]}
+        self.assertTrue(logged_in_window({"message": "request", "snd_type_id": "snd_req#0"}, messages, win))
+        self.assertFalse(logged_in_window({"message": "request", "snd_type_id": "snd_req#1"}, messages, win))
+        # A response's client is its receiver
+        self.assertFalse(logged_in_window({"message": "response", "snd_type_id": "snd_req#0",
+                                           "rcv_type_id": "rcv_resp#0"}, messages, win))
 
 
 if __name__ == "__main__":

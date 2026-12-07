@@ -18,7 +18,7 @@ Run: python3 contexttrack/debug/pcap_message_types.py RUN_DIR/truth.jsonl -o pca
 --logged RUN_DIR keeps only the wire messages the events could have logged
 (logged), so compare_message_types.py compares like with like: requests sent
 while every instrumented pod was logging (match_messages.logged_window, from
-RUN_DIR's <node>/pods/*.jsonl), and not by or to a replaced pod of an
+RUN_DIR's <node>/pods/*.jsonl; README.md's "The logged window"), and not by or to a replaced pod of an
 instrumented workload (e.g. its stock pod before a restart, still in the
 capture). A response goes with its request.
 """
@@ -73,7 +73,8 @@ def logged(messages: list[dict], run_dir: str) -> tuple[list[dict], Counter]:
             why[f"{m['kind']} kept"] += 1
         elif m["kind"] == "response":
             why["response dropped with its request (or with none)"] += 1
-    print(f"logged window: {win['end'] - win['start']:.0f}s; "
+    print(f"logged window: {win['end'] - win['start']:.0f}s, from {win['start_pod']}'s first event to "
+          f"{win['end_pod']}'s last; "
           + ", ".join(f"{k}: {n}" for k, n in sorted(why.items())), file=sys.stderr)
     return out, why
 
