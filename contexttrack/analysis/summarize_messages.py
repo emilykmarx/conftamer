@@ -7,9 +7,8 @@ packet captures" pipeline, and print its summary.md.
                                      RUN/truth.jsonl exists, unless --redo-pcap)
   2. debug/pcap_message_types.py     OUT/pcap-types.csv: the wire's types sent in the logged window (--logged)
   3. match_messages.py               OUT/go-types.csv (and .messages.jsonl); with --api-ids, also go-types.fixed.csv
-  4. debug/compare_message_types.py  OUT/compare.csv (with --api-ids, also compare.fixed.csv)
-  5. debug/compare_summary.py        OUT/summary.md, coverage_misses.csv, unpaired.csv, and (--groups)
-                                     logged_groups.csv, wire_groups.csv
+  4. debug/compare_messages.py       OUT/compare.csv (with --api-ids, also compare.fixed.csv), summary.md,
+                                     coverage_misses.csv, unpaired.csv, logged_groups.csv, wire_groups.csv
 
 Each step's output goes to OUT/summarize_messages.log; summary.md to stdout too. Its numbers:
 - Logging ("Grouping"): how many message types the logs saw between two different modules,
@@ -47,7 +46,7 @@ def main() -> None:
     parser.add_argument("run_dir", type=Path, help="a run directory with captures (README.md, 'Against packet "
                                                    "captures'; pmtrack_to_cftmr.py makes one from a paramtrack run)")
     parser.add_argument("--api-ids", metavar="FILE", help="match_messages.py --api-ids: made-up api_ids")
-    parser.add_argument("--reasons", metavar="FILE", help="compare_summary.py --reasons: api_id mismatch categories")
+    parser.add_argument("--reasons", metavar="FILE", help="compare_messages.py --reasons: api_id mismatch categories")
     parser.add_argument("-o", "--out", type=Path, help="output directory (default: RUN_DIR)")
     parser.add_argument("--redo-pcap", action="store_true", help="rerun pcap_messages.py even if RUN/truth.jsonl "
                                                                  "exists")
@@ -60,8 +59,7 @@ def main() -> None:
     if not pods:
         sys.exit(f"no events files in {run}/*/pods/")
     truth = run / "truth.jsonl"
-    go, compare = out / "go-types.csv", out / "compare.csv"
-    fixed, compare_fixed = out / "go-types.fixed.csv", out / "compare.fixed.csv"
+    go, fixed = out / "go-types.csv", out / "go-types.fixed.csv"
 
     log_path = out / "summarize_messages.log"
     with open(log_path, "w") as log:
@@ -78,12 +76,10 @@ def main() -> None:
             print(f"using {truth} (--redo-pcap reruns pcap_messages.py)", file=sys.stderr)
         step(DEBUG / "pcap_message_types.py", truth, "--logged", run, "-o", out / "pcap-types.csv")
         step(HERE / "match_messages.py", *pods, "-o", go)
-        step(DEBUG / "compare_message_types.py", go, out / "pcap-types.csv", run, compare)
         if args.api_ids:
             step(HERE / "match_messages.py", *pods, "--api-ids", args.api_ids, "-o", fixed)
-            step(DEBUG / "compare_message_types.py", fixed, out / "pcap-types.csv", run, compare_fixed)
-        step(DEBUG / "compare_summary.py", run, compare, "-o", out, "--groups", fixed if args.api_ids else go,
-             *(["--fixed", compare_fixed] if args.api_ids else []),
+        step(DEBUG / "compare_messages.py", run, go, out / "pcap-types.csv", "-o", out,
+             *(["--fixed", fixed] if args.api_ids else []),
              *(["--reasons", args.reasons] if args.reasons else []))
     print((out / "summary.md").read_text(), end="")
 

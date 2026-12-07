@@ -25,7 +25,7 @@ Types with no match get a row with the other side blank.
 
 Run: python3 contexttrack/analysis/match_messages.py RUN_DIR -o types.csv [--api-ids FILE]
 With -o, also writes types.messages.jsonl: each client-side type's messages
-(time, node, connection), for debug/compare_message_types.py.
+(time, node, connection), for debug/compare_messages.py.
 --api-ids gives the requests its lines match a made-up api_id on both sides
 (read_api_ids), so a message whose two ends are logged by different libraries
 (e.g. a client library and a server library) can pair.
@@ -297,7 +297,7 @@ def read_api_ids(path: str) -> list[tuple[str, str, str]]:
     made-up api_id), from lines `<METHOD or *> <path or pattern> => <api_id>`
     (# starts a comment). The first line matching a request's method and path
     (equal, or pattern_matches: first_match) gives it the made-up api_id.
-    debug/compare_summary.py's --reasons file has the same format."""
+    debug/compare_messages.py's --reasons file has the same format."""
     out = []
     for n, line in enumerate(open(path), 1):
         line = line.split("#", 1)[0].strip()

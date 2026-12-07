@@ -16,7 +16,7 @@ counts the messages with exactly this pair.
 Run: python3 contexttrack/debug/pcap_message_types.py RUN_DIR/truth.jsonl -o pcap-types.csv [--logged RUN_DIR]
 
 --logged RUN_DIR keeps only the wire messages the events could have logged
-(logged), so compare_message_types.py compares like with like: requests sent
+(logged), so compare_messages.py compares like with like: requests sent
 while every instrumented pod was logging (match_messages.logged_window, from
 RUN_DIR's <node>/pods/*.jsonl; README.md's "The logged window"), and not by or to a replaced pod of an
 instrumented workload (e.g. its stock pod before a restart, still in the

@@ -1,6 +1,6 @@
 """
-Message types before and after grouping by route pattern, for compare_summary.py --groups: the logs' (GO.csv's
-matched pairs, from match_messages.py) and the wire's (compare_summary's expected pairs, from compare.csv).
+Message types before and after grouping by route pattern, for compare_messages.py's summary: the logs' (GO.csv's
+matched pairs, from match_messages.py) and the wire's (its expected pairs, from compare.csv).
 
 - The logs': each matched row of GO.csv pairs a client-side type with a server-side one (a request's client is its
   sender, a response's its receiver). Before grouping, a type is the client's: (message, client component(s), server
@@ -13,7 +13,7 @@ matched pairs, from match_messages.py) and the wire's (compare_summary's expecte
   Caddy's api_id and route) is an artifact of the matching, not a message to itself. With run_dir, only pairs with a
   client-side message (GO.messages.jsonl) logged inside the logged window count (README.md's "The logged window"),
   the window the wire's types come from.
-- The wire's: before grouping, compare_message_types.py's wire type (message, sender, receiver, method, concrete
+- The wire's: before grouping, compare_messages.py's wire type (message, sender, receiver, method, concrete
   path[, code]). After grouping, the path is replaced by the route pattern its server would route it to, and the
   client dropped: (message, server, method, pattern[, code]). The route: of the server's received request types in
   GO.csv with the same method (with or without --api-ids, the patterns are the same), those whose pattern equals or

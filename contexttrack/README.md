@@ -280,7 +280,7 @@ handed over). `conn` is the key for matching events to packet captures
 (`debug/pcap_messages.py`, whose records carry the same `conn` for each end).
 
 A request sent through `http.Client` produces two `Response received` events (one from
-the transport read loop, one from `Client.do`); both analysis scripts deduplicate, keeping
+the transport read loop, one from `Client.do`); the analysis scripts deduplicate them (`event_io.dedup_responses`), keeping
 `Client.do` (contains `api_id`) if available. `Client.do` logs it with the method and path of
 the request as logged sent (a `RoundTripper` can rewrite the URL, and a redirect changes it),
 and only if one was, so in-process requests aren't messages: a `RoundTripper` that calls a
@@ -416,7 +416,7 @@ Or, just one test, e.g.:
 
 # Analyzing Output
 
-Run scripts from `analysis/`
+The scripts are in `analysis/` and `debug/`; run them from the repository root:
 
 ```bash
 cd /home/tcr6/conftamer
@@ -436,21 +436,19 @@ See [`message_graph`](analysis/message_graph.py) for node/edge details.
 In pipeline order (`A` = `analysis/`, `D` = `debug/`). Unless noted, tables go to stdout (or `-o`'s file) and
 counts to stderr.
 
-`RUN` = run directory, which contains outputs: each instrumented module's events: `<node>/pods/<ns>_<pod>_<container>_0.jsonl`, captures `<node>/pcap/`, cluster snapshots `cluster/`, and TLS keys `*/*.keys`.
+`RUN` = run directory, which contains each instrumented module's events (`<node>/pods/<ns>_<pod>_<container>_0.jsonl`), captures (`<node>/pcap/`), cluster snapshots (`cluster/`) and TLS keys (`**/*.keys`); `pmtrack_to_cftmr.py` makes one from a paramtrack run.
 
 Matching and grouping: use `A/summarize_messages.py` for a top-level summary.
 
 | Script | Writes | Options |
 |---|---|---|
-| `A/summarize_messages.py RUN` | summary script for evaluating grouping and matching; invokes scripts below and prints `summary.md` | `--api-ids FILE`: logging counts from `go-types.fixed.csv`, and matched with it too; `--reasons`; `-o DIR` (default RUN); `--redo-pcap`; `-j` |
+| `A/summarize_messages.py RUN` | summary script for evaluating grouping and matching: runs `pcap_messages` (unless `RUN/truth.jsonl` exists), `pcap_message_types --logged`, `match_messages` and `compare_messages`, and prints `summary.md`; each step's output in `summarize_messages.log` | `--api-ids FILE`: logging counts from `go-types.fixed.csv`, and matched with it too; `--reasons`; `-o DIR` (default RUN); `--redo-pcap`; `-j` |
 | `A/pmtrack_to_cftmr.py RUN -o OUT` | `OUT/`: symlinks `<node>/pcap`, `cluster`, `<node>/pods/<ns>_<pod>_<container>_0.jsonl`, `keys/<module>.keys` | `--step` (default `5-matches`; `""` for testbeds.py), `--paramtrack` |
 | `D/pcap_messages.py RUN` | `RUN/truth.jsonl` (messages), `truth.conns.jsonl` (connections), `truth.report.txt` | `-o`, `--connections`, `--report` move them; `--work` keeps the per-interface pcaps; `-j` tshark jobs |
 | `D/pcap_message_types.py truth.jsonl` | wire type pairs, in match_messages' CSV shape (`status` = `observed`) | `--logged RUN`: only requests sent in [the logged window](#the-logged-window), their responses, no replaced pods |
 | `A/match_messages.py INPUTS` | type pairs (`matched-exact`, `-pattern`, `-exact-unrouted`, `unmatched-sender`, `-receiver`); with `-o F`, also `F.messages.jsonl` (client-side messages' times and connections) | `--api-ids FILE`: made-up api_ids (`go-types.fixed.csv`) |
-| `A/message_groups.py INPUTS` | received requests by (api_id, method, path) and the type each fell in, `truncated` if they differ | none |
-| `D/compare_message_types.py GO PCAP RUN OUT` | `OUT`: `wire` rows (class: matched, not paired, sender/receiver/neither not logged) and `go` rows (implied pairs all/some/none seen, or `outside the logged window`); stdout: class totals | `--config`: non-pod endpoints (default `kind_components.json`); GO without `.messages.jsonl`: `go` rows not windowed |
-| `D/compare_summary.py RUN COMPARE` | `summary.md` (coverage, expected pairs, matched, reasons), `coverage_misses.csv`, `unpaired.csv`, beside COMPARE | `--fixed`: matched with made-up api_ids, `paired_with_api_ids`; `--reasons`: mismatch categories (else `unclassified`); `--self`: a component's messages to itself too; `--groups GO`: types before/after grouping by route pattern (logging's, whole run and in the logged window, and the wire's; `group_types.py`), `logged_groups.csv`, `wire_groups.csv`; `-o DIR` |
-| `A/grouping_eval.py INPUTS` | per type: `verdict` (ok, over-grouped), `category`; with `-o F`, also `F.merge.csv` (under-grouped pairs) | `--threshold` (0.8), `--status-classes` (`1xx,2xx`; `all`), `--keep-followon-pairs` |
+| `D/compare_messages.py RUN GO PCAP` | `compare.csv`: `wire` rows (class: matched, not paired, sender/receiver/neither not logged) and `go` rows (implied pairs all/some/none seen, or `outside the logged window`); `summary.md` (coverage, expected pairs, matched, types before/after grouping by route pattern, reasons), `coverage_misses.csv`, `unpaired.csv`, `logged_groups.csv`, `wire_groups.csv`; class totals to stderr | `--fixed GO.fixed`: compared too (`compare.fixed.csv`), matched with made-up api_ids, logging's grouping counts from it; `--reasons`: mismatch categories (else `unclassified`); `--self`: a component's messages to itself too; `--config`: non-pod endpoints (default `kind_components.json`); `-o DIR` (default GO's) |
+| `A/grouping_eval.py INPUTS` | per type: `verdict` (ok, over-grouped), `category`; with `-o F`, also `F.merge.csv` (under-grouped pairs) and `F.messages.csv` (each received path and the type it fell in, `truncated` if they differ) | `--threshold` (0.8), `--status-classes` (`1xx,2xx`; `all`), `--keep-followon-pairs` |
 
 Context groups:
 
@@ -478,16 +476,15 @@ R=<run dir>; A=contexttrack/analysis; D=contexttrack/debug
 python3 $D/pcap_messages.py $R -o $R/truth.jsonl                        # the wire's messages
 python3 $D/pcap_message_types.py $R/truth.jsonl --logged $R -o $R/pcap-types.csv  # in the logged window
 python3 $A/match_messages.py $R/*/pods -o $R/go-types.csv                # [--api-ids FILE]: made-up api_ids
-python3 $D/compare_message_types.py $R/go-types.csv $R/pcap-types.csv $R $R/compare.csv
-python3 $D/compare_summary.py $R $R/compare.csv --groups $R/go-types.csv  # [--fixed ... --reasons ...]: summary.md
+python3 $D/compare_messages.py $R $R/go-types.csv $R/pcap-types.csv      # [--fixed ... --reasons ...]: compare.csv, summary.md
 python3 $A/grouping_eval.py $R/*/pods -o $R/grouping_paths.csv
 ```
 
-`--groups GO` adds summary.md's **Grouping**: types before and after grouping by route pattern, from the logs
-(GO's matched pairs, before as the client logged them and after as the server's route pattern; pass
-`go-types.fixed.csv` to count `--api-ids`' pairs too) over the whole run, logging's own numbers, and inside
-[the logged window](#the-logged-window), comparable with the wire; and from the wire (the expected pairs, each
-concrete path replaced by the route pattern its server would route it to).
+summary.md's **Grouping** counts types before and after grouping by route pattern, from the logs (GO's matched
+pairs, or `--fixed`'s to count `--api-ids`' pairs too, before as the client logged them and after as the server's
+route pattern) over the whole run, logging's own numbers, and inside [the logged window](#the-logged-window),
+comparable with the wire; and from the wire (the expected pairs, each concrete path replaced by the route pattern
+its server would route it to).
 
 match_messages pairs a sent and a received message only if their api_ids
 are equal. It's useful to know when messages should have been paired but weren't due to
@@ -498,8 +495,7 @@ Comparing that pairing with the wire may be helpful to see how many unpaired mes
 
 ```bash
 python3 $A/match_messages.py $R/*/pods --api-ids FILE -o $R/go-types.fixed.csv
-python3 $D/compare_message_types.py $R/go-types.fixed.csv $R/pcap-types.csv $R $R/compare.fixed.csv
-python3 $D/compare_summary.py $R $R/compare.csv --fixed $R/compare.fixed.csv --groups $R/go-types.fixed.csv [--reasons FILE]
+python3 $D/compare_messages.py $R $R/go-types.csv $R/pcap-types.csv --fixed $R/go-types.fixed.csv [--reasons FILE]
 ```
 
 #### Reading the comparison
@@ -524,10 +520,10 @@ false pairing or of a message outside the capture. A pair with no client-side me
 [the logged window](#the-logged-window) is `outside the logged window` instead, and isn't compared: the wire side
 has none of its messages either.
 
-compare_summary.py reads only the wire rows, and only those with an instrumented end (a component with a
+summary.md counts only the wire rows, and only those with an instrumented end (a component with a
 `<node>/pods/*.jsonl` events file), leaving out a component's messages to itself (e.g. kube-apiserver's own client
-over `[::1]:6443`, captured because it's hostNetwork; `--self` counts them). It answers two questions in
-`summary.md`:
+over `[::1]:6443`, captured because it's hostNetwork; `--self` counts them). Besides **Grouping** (above), it
+answers two questions:
 
 - **Coverage: did each instrumented component log what it sent and received?** A miss is a wire type whose
   instrumented end logged no covering type: `sender not logged`, `receiver not logged` or `neither end logged`, for
@@ -557,8 +553,8 @@ the messages sent inside one window for the whole run, on both sides: the *logge
   (an instrumented pod has a non-empty `<node>/pods/*.jsonl` events file; an event is any line in it with a `ts`):
   it opens when the last component to start logging logs its first message, and closes when the first to stop logs
   its last. A first event is a component's first logged message, not when its logging started, so a component that
-  was up but quiet narrows it (and likewise at the end). `pcap_message_types.py --logged`,
-  `compare_message_types.py` and `compare_summary.py --groups` print its length and the pods that bound it.
+  was up but quiet narrows it (and likewise at the end). `pcap_message_types.py --logged`
+  and `compare_messages.py` print its length and the pods that bound it.
 - **What it means.** Inside it, every instrumented component was logging, so a message between any two of them
   could have been logged at both ends, and a wire message there that an instrumented end didn't log is a real miss.
 - **What it doesn't mean.** Outside it, a message's two ends may still both have been logging, only some other
@@ -567,10 +563,10 @@ the messages sent inside one window for the whole run, on both sides: the *logge
   etcd's last: Caddy's startup calls to kube-apiserver (from +160.9 s), kube-apiserver's `/-/ready` checks before
   then and its etcd `Watch` stream (opened at about +101 s) are outside it, though both ends logged them and the
   capture saw them.
-- **The wire side** (`pcap_message_types.py --logged RUN_DIR`) keeps a request if its sent copy's packet time is
+- **The wire side** (`pcap_message_types.py --logged RUN`) keeps a request if its sent copy's packet time is
   inside the window, and a response if its request is kept. It also drops messages by or to a pod that replaced an
   instrumented one.
-- **The logs side** (`compare_message_types.py`'s `go` rows, `compare_summary.py --groups`' window counts) keeps a type
+- **The logs side** (`compare_messages.py`: compare.csv's `go` rows, summary.md's window counts) keeps a type
   pair if at least one of its client-side messages (a request's sender's, a response's receiver's; their times in
   `<GO>.messages.jsonl`) was logged inside the window, or has no time. A pair with messages inside and outside counts
   whole, as a wire type does.
@@ -578,8 +574,8 @@ the messages sent inside one window for the whole run, on both sides: the *logge
   wire by its request's send time, but in the logs by when its client logged it, so one near an edge (a request
   sent just before the end, answered after it) can count on one side only. A logged time is when the instrumented
   code logged the message, close to but not exactly its packet's time.
-- **Not applied** to logging's own numbers: `match_messages.py`'s output and `compare_summary.py --groups`' "whole
-  run" counts are over the whole run.
+- **Not applied** to logging's own numbers: `match_messages.py`'s output and summary.md's "whole run" counts are over
+  the whole run.
 
 ## Notes & gotchas
 

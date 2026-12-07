@@ -42,6 +42,9 @@ Outputs (with -o OUT.csv):
                  over-grouped) and category
   OUT.merge.csv  each pair of a component's types (same api_id, method and
                  status class) with similar stacks: under-grouped
+  OUT.messages.csv  how received requests fell into types, one row per
+                 (api_id, method, path, message_type): count, truncated
+                 (message_type differs from the path), components
 Categories (heuristics, for review): switch (paths diverge below a shared
 handler frame), proxy (follow-on paths carry the received path),
 catch-all (a subtree or "*" pattern); for pairs: route-prefix (the patterns
@@ -395,9 +398,27 @@ def pair_category(a: str, b: str, routed_a: bool, routed_b: bool) -> str:
 FIELDS = ["scope", "component", "api_id", "method", "pattern", "status_class", "verdict", "category", "n_messages",
           "n_paths", "n_stacks", "n_clusters", "min_stack_similarity", "min_followon_similarity", "divergence",
           "clusters", "routed", "unanswered"]
+MESSAGE_FIELDS = ["api_id", "method", "path", "message_type", "count", "truncated", "components"]
 PAIR_FIELDS = ["component", "api_id", "method", "status_class", "pattern_a", "pattern_b", "category", "handler", "n_a",
                "n_b",
                "stack_similarity", "followon_similarity", "followons_differ", "example_a", "example_b"]
+
+
+def message_rows(msgs: list) -> list[dict]:
+    """OUT.messages.csv's rows: each received (api_id, method, path) and the type it was typed as"""
+    counts, components = Counter(), defaultdict(set)
+    for m in msgs:
+        key = (m.api_id, m.method, m.path, m.pattern)
+        counts[key] += 1
+        components[key].add(m.comp)
+    rows = []
+    for (api_id, method, path, typ), n in counts.items():
+        # A ServeMux pattern may lead with method and host ("GET /metrics"), and
+        # a Caddy one may name just this path (path=["/healthz"])
+        truncated = typ not in (path, f'path=["{path}"]') and strip_pattern(typ) != path
+        rows.append({"api_id": api_id, "method": method, "path": path, "message_type": typ, "count": n,
+                     "truncated": truncated, "components": ";".join(sorted(components[(api_id, method, path, typ)]))})
+    return sorted(rows, key=lambda r: (r["api_id"], r["message_type"], r["method"], -r["count"], r["path"]))
 
 
 def main() -> None:
@@ -433,6 +454,10 @@ def main() -> None:
             w = csv.DictWriter(f, fieldnames=PAIR_FIELDS)
             w.writeheader()
             w.writerows(pairs)
+        with open(Path(args.output).with_suffix(".messages.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=MESSAGE_FIELDS)
+            w.writeheader()
+            w.writerows(message_rows(msgs))
 
     over = [r for r in rows if r["verdict"] == "over-grouped"]
     counts = lambda rs: ", ".join("%s: %d" % (c or "uncategorized", n)
