@@ -62,38 +62,37 @@ def make_run(run: Path) -> None:
 
 
 class SummarizeMessages(unittest.TestCase):
-    def evaluate(self, *args) -> list[str]:
+    def summarize(self, *args) -> list[str]:
         with tempfile.TemporaryDirectory() as d:
             make_run(Path(d, "run"))
             Path(d, "api_ids.txt").write_text("GET /m => <m>\n")
             subprocess.run([sys.executable, SCRIPT, Path(d, "run"), "-o", Path(d, "out"),
                             *[a.replace("API_IDS", str(Path(d, "api_ids.txt"))) for a in args]],
                            check=True, capture_output=True)
-            return Path(d, "out/evaluation.md").read_text().splitlines()
+            return Path(d, "out/summary.md").read_text().splitlines()
 
     def line(self, lines, start) -> str:
         return next(l for l in lines if l.startswith(start))
 
     def test_with_api_ids(self):
-        lines = self.evaluate("--api-ids", "API_IDS")
+        lines = self.summarize("--api-ids", "API_IDS")
         # /x/1 and /x/2 group into /x/{id}; /m pairs with the made-up api_id; b -> b is left out
-        self.assertIn("10 types (5 request, 5 response)", self.line(lines, "- **Before grouping:**"))
-        self.assertIn("8 types (4 request, 4 response)", self.line(lines, "- **After grouping:**"))
+        self.assertIn("before grouping 10 types (5 request, 5 response); after grouping 8 types (4 request, 4 "
+                      "response)", self.line(lines, "- **Logging, whole run**"))
         # /early is outside the window
-        self.assertIn("before grouping 8 types (4 request, 4 response), after 6 types (3 request, 3 response)",
-                      self.line(lines, "- **In the logged window**"))
-        wire = lines.index("## The wire (pcap-types.csv: types with both ends instrumented, in the logged window)")
-        self.assertIn("8 types (4 request, 4 response)", lines[wire + 2])
-        self.assertIn("6 types (3 request, 3 response)", lines[wire + 3])
+        self.assertIn("before grouping 8 types (4 request, 4 response); after grouping 6 types (3 request, 3 "
+                      "response)", self.line(lines, "- **Logging, in the logged window**"))
+        self.assertIn("before grouping 8 types (4 request, 4 response); after grouping 6 types (3 request, 3 "
+                      "response)", self.line(lines, "- **The wire**"))
         # /m isn't paired automatically
-        self.assertIn("6/8 (75.0%) types", self.line(lines, "- **Automatically**"))
-        self.assertIn("8/8 (100.0%) types", self.line(lines, "- **With --api-ids**"))
+        self.assertIn("6/8 (75.0%)", self.line(lines, "- **Matched, request and response types:**"))
+        self.assertIn("8/8 (100.0%)", self.line(lines, "- **Matched with --fixed's api_ids"))
 
     def test_without_api_ids(self):
-        lines = self.evaluate()
-        self.assertIn("8 types (4 request, 4 response)", self.line(lines, "- **Before grouping:**"))
-        self.assertIn("6/8 (75.0%) types", self.line(lines, "- **Automatically**"))
-        self.assertFalse([l for l in lines if l.startswith("- **With --api-ids**")])
+        lines = self.summarize()
+        self.assertIn("before grouping 8 types (4 request, 4 response)", self.line(lines, "- **Logging, whole run**"))
+        self.assertIn("6/8 (75.0%)", self.line(lines, "- **Matched, request and response types:**"))
+        self.assertFalse([l for l in lines if l.startswith("- **Matched with --fixed's api_ids")])
 
 
 if __name__ == "__main__":

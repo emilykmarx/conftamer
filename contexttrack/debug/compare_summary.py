@@ -12,17 +12,23 @@ events file, named by its container: match_messages.component):
                        reason ("api_id mismatch: <category>", the category from --reasons, else "unclassified"; or
                        "same api_id, path not paired") and, with --fixed, whether that comparison paired it
   coverage_misses.csv  each wire pair whose instrumented end logged no type covering it
+With --groups GO.csv (match_messages.py's output; go-types.fixed.csv to count --api-ids' pairs too), summary.md also
+counts message types before and after grouping by route pattern (group_types.py): the logs' (GO.csv's matched pairs,
+over the whole run and in the logged window) and the expected pairs', listed in logged_groups.csv and
+wire_groups.csv.
 
 A component's messages to itself (sender and receiver the same instrumented component, e.g. kube-apiserver's
 own client over [::1]:6443, which the capture sees because it's hostNetwork) are left out of all of these; --self
-counts them, with the pairs between two components.
+counts them, with the pairs between two components (and, with --groups, a component's logged requests to itself
+over loopback).
 
 --fixed: a second compare_message_types.py output, from match_messages.py --api-ids (made-up api_ids for messages
 whose ends are logged by different libraries). --reasons: lines `<METHOD or *> <path or pattern> => <category>`
 (match_messages.read_api_ids' format), matched against an api_id mismatch's method and concrete path; the first
 matching line wins.
 
-Usage: compare_summary.py RUN_DIR COMPARE.csv [--fixed COMPARE.fixed.csv] [--reasons FILE] [--self] [-o DIR]
+Usage: compare_summary.py RUN_DIR COMPARE.csv [--fixed COMPARE.fixed.csv] [--reasons FILE] [--self] [--groups GO.csv]
+       [-o DIR]
 """
 import argparse
 import collections
@@ -31,7 +37,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
-from match_messages import component, first_match, read_api_ids
+from group_types import LOGGED_FIELDS, WIRE_FIELDS, logged_types, type_counts, types, wire_types
+from match_messages import component, first_match, read_api_ids, window_text
 
 MATCHED = "matched by match_messages"
 NOT_PAIRED = "both ends logged, not paired"
@@ -77,6 +84,8 @@ def main():
     ap.add_argument("--reasons", help="categories for api_id mismatches (read_api_ids' format)")
     ap.add_argument("--self", action="store_true",
                     help="count a component's messages to itself too (default: left out)")
+    ap.add_argument("--groups", metavar="GO_CSV", help="count types before and after grouping, from "
+                                                       "match_messages.py's output")
     ap.add_argument("-o", "--out", help="output directory (default: COMPARE.csv's)")
     a = ap.parse_args()
     out_dir = Path(a.out or Path(a.compare_csv).resolve().parent)
@@ -175,6 +184,23 @@ def main():
             out += [f"- **{m.capitalize()} types matched with --fixed's api_ids** ({a.fixed}): "
                     f"{pct(len(mt), len(ms))} ({pct(sum(f['n'] for f in mt), sum(f['n'] for f in ms))} "
                     f"{m}s)"]
+    if a.groups:
+        logged = logged_types(a.groups, a.self)[0]
+        windowed, outside, win = logged_types(a.groups, a.self, a.run_dir)
+        wired = wire_types(expected, a.groups)
+
+        def counts(rows):
+            before, after = type_counts(rows)
+            return f"before grouping {types(before)}; after grouping {types(after)}"
+        out += ["", "## Grouping (message types before and after grouping by route pattern)", "",
+                f"- **Logging, whole run** ({Path(a.groups).name}'s matched pairs): {counts(logged)}",
+                f"- **Logging, in the logged window** ({window_text(win)}; {outside:,} pairs outside it; to compare "
+                f"with the wire): {counts(windowed)}" if win else
+                f"- **Logging, in the logged window:** not counted (no messages file beside {a.groups})",
+                f"- **The wire** (expected pairs): {counts(wired)}"]
+        key_ = lambda r: (r["message"], r["server"], r["after"], r["before"])  # noqa: E731
+        write_csv(out_dir / "logged_groups.csv", sorted(logged, key=key_), LOGGED_FIELDS)
+        write_csv(out_dir / "wire_groups.csv", sorted(wired, key=key_), WIRE_FIELDS)
     out += ["", "## Reasons we fail to pair (requests between two instrumented components; responses follow their "
             "requests)", ""]
     notpaired = count("request", ("both",), NOT_PAIRED)
