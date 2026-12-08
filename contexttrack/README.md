@@ -257,8 +257,11 @@ handed over). `conn` is the key for matching events to packet captures
 (`debug/pcap_messages.py`, whose records carry the same `conn` for each end).
 
 A request sent through `http.Client` produces two `Response received` events (one from
-the transport read loop, one from `Client.do`); both analysis scripts deduplicate, keeping
-`Client.do` (contains `api_id`) if available. `Client.do` logs it with the method and path of
+the transport, one from `Client.do`); both analysis scripts deduplicate, keeping
+`Client.do` (contains `api_id`) if available. The transport's is logged by the HTTP/1 read
+loop, or, for HTTP/2 (bundled or `golang.org/x/net/http2`'s), when `Transport.roundTrip` gets
+the response back (`conftamerLogAltResponse`), so a request sent with a `Transport` directly
+(e.g. a reverse proxy, such as kube-apiserver's node proxy to the kubelet) has one too. `Client.do` logs it with the method and path of
 the request as logged sent (a `RoundTripper` can rewrite the URL, and a redirect changes it),
 and only if one was, so in-process requests aren't messages: a `RoundTripper` that calls a
 handler directly (e.g. Grafana's client of its own API server) logs neither

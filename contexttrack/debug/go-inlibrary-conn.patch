@@ -1,7 +1,7 @@
 diff --git a/usr/local/go/src/net/http/conftamer.go b/home/tcr6/go-conftamer/src/net/http/conftamer.go
 --- a/usr/local/go/src/net/http/conftamer.go
 +++ b/home/tcr6/go-conftamer/src/net/http/conftamer.go
-@@ -92,10 +92,9 @@
+@@ -93,10 +93,9 @@
  	// CallChain is the full stack at the event, innermost frame first, starting
  	// at the function that logged it.
  	CallChain []conftamerFrame `json:"call_chain,omitempty"`
@@ -13,9 +13,9 @@ diff --git a/usr/local/go/src/net/http/conftamer.go b/home/tcr6/go-conftamer/src
 +	// side) and "Request received", "Request routed" and "Response sent"
 +	// (server side).
  	Conn *conftamerConnInfo `json:"conn,omitempty"`
- }
- 
-@@ -680,18 +679,21 @@
+ 	// UserAgent is the request's User-Agent header, on the server side's events
+ 	// (with Conn): what the client says it is, e.g. a testbed's workload tagging
+@@ -915,18 +914,21 @@
  }
  
  // ConftamerLogClientRequest logs "Request sent" for a client outside net/http
@@ -43,7 +43,7 @@ diff --git a/usr/local/go/src/net/http/conftamer.go b/home/tcr6/go-conftamer/src
 diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src/net/http/transport.go
 --- a/usr/local/go/src/net/http/transport.go
 +++ b/home/tcr6/go-conftamer/src/net/http/transport.go
-@@ -596,12 +596,6 @@
+@@ -606,12 +606,6 @@
  		req.closeBody()
  		return nil, errors.New("http: nil Request.URL")
  	}
@@ -56,7 +56,7 @@ diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src
  	if req.Header == nil {
  		req.closeBody()
  		return nil, errors.New("http: nil Request.Header")
-@@ -626,7 +620,18 @@
+@@ -636,7 +630,18 @@
  	req = setupRewindBody(req)
  
  	if altRT := t.alternateRoundTripper(req); altRT != nil {
@@ -72,10 +72,10 @@ diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src
 +				"req.URL.Path":     req.URL.Path,
 +				"req.URL.RawQuery": req.URL.RawQuery,
 +			}, ctx, &conftamerRequestID{Method: req.Method, Host: req.URL.Host, Path: req.URL.Path}, true, nil, nil)
- 			return resp, err
- 		}
- 		var err error
-@@ -702,6 +707,20 @@
+ 			if err == nil && resp != nil {
+ 				// A registered protocol (e.g. golang.org/x/net/http2 on a cached
+ 				// connection) read the response, not persistConn.readLoop: see
+@@ -718,6 +723,20 @@
  			return nil, err
  		}
  
@@ -96,7 +96,7 @@ diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src
  		var resp *Response
  		if pconn.alt != nil {
  			// HTTP/2 path.
-@@ -2119,6 +2138,8 @@
+@@ -2137,6 +2156,8 @@
  // persistConn wraps a connection, usually a persistent one
  // (but may be used for non-keep-alive requests as well)
  type persistConn struct {

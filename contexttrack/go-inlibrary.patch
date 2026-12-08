@@ -63,7 +63,7 @@ diff --git a/home/tcr6/go-conftamer/src/net/http/conftamer.go b/home/tcr6/go-con
 new file mode 100644
 --- /dev/null
 +++ b/home/tcr6/go-conftamer/src/net/http/conftamer.go
-@@ -0,0 +1,927 @@
+@@ -0,0 +1,940 @@
 +// ConfTamer instrumentation embedded in net/http.
 +//
 +// At a handful of HTTP funnel points, records the message, resolves
@@ -860,6 +860,19 @@ new file mode 100644
 +	conftamerLog(kind, msg, ctx, nil, false, nil, nil)
 +}
 +
++// conftamerLogAltResponse logs "Response received" for a response that an
++// alternate protocol read for Transport.roundTrip: HTTP/2, bundled or
++// golang.org/x/net/http2's (on a new connection, pconn.alt; on a cached one, a
++// protocol registered with RegisterProtocol), whose connections persistConn's
++// read loop (conftamerLogResponseWire's other caller) never sees. Without it, a
++// response to a request sent with a Transport directly, not through Client.do
++// (e.g. kube-apiserver's node and pod proxy to the kubelet, httputil's
++// ReverseProxy), isn't logged at all. Through Client.do it is logged twice, as
++// on HTTP/1 (see the README).
++func conftamerLogAltResponse(resp *Response, req *Request) {
++	conftamerLogResponseWire("Response received", resp.StatusCode, nil, req)
++}
++
 +// --- hooks for HTTP implementations outside net/http ---------------------
 +//
 +// golang.org/x/net/http2's server and grpc-go (patched by
@@ -1138,7 +1151,23 @@ diff --git a/usr/local/go/src/net/http/server.go b/home/tcr6/go-conftamer/src/ne
 diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src/net/http/transport.go
 --- a/usr/local/go/src/net/http/transport.go
 +++ b/home/tcr6/go-conftamer/src/net/http/transport.go
-@@ -596,6 +596,12 @@
+@@ -590,12 +590,28 @@
+ func (t *Transport) roundTrip(req *Request) (_ *Response, err error) {
+ 	t.nextProtoOnce.Do(t.onceSetNextProtoDefaults)
+ 	ctx := req.Context()
++	// A context ID for a request sent with the Transport directly (Client.do
++	// stamps its own), so that its "Request sent" and "Response received" share
++	// it: on a copy, as RoundTrip mustn't modify the caller's request, which
++	// stays origReq (Transport.CancelRequest and resp.Request use it).
++	conftamerCallerReq := req
++	if conftamerOn() {
++		if c := conftamerStampID(ctx); c != ctx {
++			ctx, req = c, req.WithContext(c)
++		}
++	}
+ 	trace := httptrace.ContextClientTrace(ctx)
+ 
+ 	if req.URL == nil {
  		req.closeBody()
  		return nil, errors.New("http: nil Request.URL")
  	}
@@ -1151,7 +1180,35 @@ diff --git a/usr/local/go/src/net/http/transport.go b/home/tcr6/go-conftamer/src
  	if req.Header == nil {
  		req.closeBody()
  		return nil, errors.New("http: nil Request.Header")
-@@ -2519,6 +2525,7 @@
+@@ -616,11 +632,17 @@
+ 		}
+ 	}
+ 
+-	origReq := req
++	origReq := conftamerCallerReq // (was req: see conftamerCallerReq)
+ 	req = setupRewindBody(req)
+ 
+ 	if altRT := t.alternateRoundTripper(req); altRT != nil {
+ 		if resp, err := altRT.RoundTrip(req); err != ErrSkipAltProtocol {
++			if err == nil && resp != nil {
++				// A registered protocol (e.g. golang.org/x/net/http2 on a cached
++				// connection) read the response, not persistConn.readLoop: see
++				// conftamerLogAltResponse.
++				conftamerLogAltResponse(resp, req)
++			}
+ 			return resp, err
+ 		}
+ 		var err error
+@@ -705,6 +727,8 @@
+ 		}
+ 		if err == nil {
+ 			if pconn.alt != nil {
++				// (the HTTP/2 connection read the response: see conftamerLogAltResponse)
++				conftamerLogAltResponse(resp, req)
+ 				// HTTP/2 requests are not cancelable with CancelRequest,
+ 				// so we have no further need for the request context.
+ 				//
+@@ -2519,6 +2543,7 @@
  		if err != nil {
  			return
  		}
